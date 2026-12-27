@@ -1,6 +1,6 @@
 import {Component,lazy,Suspense,useCallback,useEffect,useMemo,useState,type ReactNode} from 'react';
 import{calculateDay,formatTime,places,positionAt,seekMinute,shiftDate,today,utcOffset,phaseAt,type Place,type EventId}from'./solar.ts';
-import{initialSettings,parseSaved,STORAGE_KEY,type SavedPlan}from'./state.ts';
+import{initialSettings,parseSaved,wallTimeChoices,STORAGE_KEY,type SavedPlan}from'./state.ts';
 import{download,exportPlan,exportCalendar}from'./export.ts';
 import Fallback from './Fallback';
 const Scene=lazy(()=>import('./Scene'));
@@ -15,6 +15,15 @@ export default function App(){
  const[fallback,setFallback]=useState(initial.view),[webglFailed,setWebglFailed]=useState(false),[heading,setHeading]=useState<number|null>(null);
  const[view,setView]=useState<'map'|'horizon'>(initial.view?'horizon':'map'),[cityQuery,setCityQuery]=useState(''),[mapSession,setMapSession]=useState(0);
  const[message,setMessage]=useState(initial.error?'url':''),[zoneDraft,setZoneDraft]=useState(place.zone),[dateDraft,setDateDraft]=useState(date),[lat,setLat]=useState('51.1694'),[lon,setLon]=useState('71.4491'),[manualZone,setManualZone]=useState('Asia/Almaty'),[saved,setSaved]=useState(false);
+ const [clockDraft,setClockDraft]=useState(()=>formatTime(instant,place.zone,lang)),[clockChoices,setClockChoices]=useState<number[]>([]);
+ useEffect(()=>{setClockDraft(formatTime(instant,place.zone,lang));setClockChoices([]);setMessage(previous=>previous==='clock-invalid'?'':previous);},[instant,date,place.zone,lang]);
+ function selectClock(at:number){setSelection({plan,instant:at});setClockChoices([]);setMessage('');}
+ function applyClock(){
+  const choices=wallTimeChoices(date,place.zone,clockDraft);
+  if(choices.length===1)selectClock(choices[0]);
+  else if(choices.length===2){setClockChoices(choices);setMessage('');}
+  else{setClockChoices([]);setMessage('clock-invalid');}
+ }
  const pos=useMemo(()=>positionAt(instant,place),[instant,place]),phase=phaseAt(instant,plan);
  useEffect(()=>{document.documentElement.lang=lang;document.title=en?'Helio — Daylight Atlas':'Helio — атлас дневного света';},[lang,en]);
  useEffect(()=>{setDateDraft(date);setZoneDraft(place.zone);},[date,place]);
@@ -30,6 +39,7 @@ export default function App(){
  function remove(){try{localStorage.removeItem(STORAGE_KEY);setSaved(false);setMessage('removed');}catch{setMessage('storage');}}
  function output(kind:'json'|'ics'){try{download('helio-'+date+'.'+kind,kind==='json'?exportPlan(plan,instant,lang):exportCalendar(plan,instant,lang),kind==='json'?'application/json':'text/calendar;charset=utf-8');setMessage('exported');}catch{setMessage('export-failed');}}
  const messages:Record<string,[string,string]>={
+ 'clock-invalid':['Такого времени в эти сутки нет. Проверьте ЧЧ:ММ и часовую зону.','That time does not exist on this date. Check HH:MM and the time zone.'],
  url:['Часть параметров ссылки некорректна. Использованы доступные настройки.','Some link settings are invalid. Available defaults were used.'],
  coordinates:['Введите широту от −90 до 90 и долготу от −180 до 180.','Enter latitude from −90 to 90 and longitude from −180 to 180.'],
  zone:['Проверьте IANA-зону, например Europe/London или Asia/Almaty.','Check the IANA zone, such as Europe/London or Asia/Almaty.'],
@@ -63,10 +73,16 @@ export default function App(){
  <label>{en?'Calendar date':'Календарная дата'}<input type="date" min="1900-01-01" max="2100-12-31" value={dateDraft} onChange={e=>{setDateDraft(e.target.value);if(e.target.value)change(e.target.value);else setMessage('date');}}/></label>
  <form className="zone-field" onSubmit={e=>{e.preventDefault();change(date,{...place,zone:zoneDraft.trim()});}}><label>{en?'IANA time zone':'Часовая зона IANA'}<input value={zoneDraft} list="zones" onChange={e=>setZoneDraft(e.target.value)} maxLength={80} required/></label><button type="submit">{en?'Apply':'Применить'}</button><datalist id="zones">{[...new Set(places.map(p=>p.zone)),'UTC'].map(z=><option value={z} key={z}/>)}</datalist></form></div>
  <div className="day-tools"><div className="date-navigation"><button onClick={()=>move(-1)} aria-label={en?'Previous day':'Предыдущий день'} disabled={date==='1900-01-01'}>←</button><button onClick={now}>{en?'Now':'Сейчас'}</button><button onClick={()=>move(1)} aria-label={en?'Next day':'Следующий день'} disabled={date==='2100-12-31'}>→</button></div><p>{place.lat.toFixed(4)}°, {place.lon.toFixed(4)}° <span>· {plan.minutes/60} {en?'hour day':'ч в этих сутках'}</span></p></div>
+ <form className="clock-entry" onSubmit={e=>{e.preventDefault();applyClock();}}>
+ <label htmlFor="clock-input">{en?'Exact local time (HH:MM)':'Точное местное время (ЧЧ:ММ)'}</label>
+ <div className="clock-controls"><input id="clock-input" type="text" inputMode="text" autoComplete="off" maxLength={5} placeholder="14:35" required aria-invalid={message==='clock-invalid'} aria-describedby={message==='clock-invalid'?'clock-error':undefined} value={clockDraft} onChange={e=>{setClockDraft(e.target.value);setClockChoices([]);setMessage(previous=>previous==='clock-invalid'?'':previous);}}/><button type="submit">{en?'Go to time':'Перейти ко времени'}</button><span>{place.zone}</span></div>
+ {message==='clock-invalid'&&<p id="clock-error" className="clock-error" role="status">{messages[message][en?1:0]}</p>}
+ {clockChoices.length>0&&<div className="clock-choices" role="group" aria-label={en?'Choose repeated hour':'Выберите повторный час'}><p role="status">{en?'This clock time occurs twice. Choose the UTC offset:':'Это время встречается дважды. Выберите смещение UTC:'}</p>{clockChoices.map(at=><button key={at} type="button" onClick={()=>selectClock(at)}>{clockDraft} · UTC{utcOffset(at,place.zone)}</button>)}</div>}
+ </form>
  <div className="scrubber"><label htmlFor="time">{en?'Move through the local day':'Проведите день по шкале'} <span>{en?'Elapsed time; UTC offset distinguishes repeated hours.':'Реальное время; UTC-смещение различает повторный час.'}</span></label><div className="time-track" aria-hidden="true">{plan.intervals.map((x,i)=><span className={'band '+x.kind} key={i} style={{left:((x.start-plan.start)/(plan.end-plan.start)*100)+'%',width:((x.end-x.start)/(plan.end-plan.start)*100)+'%'}}/>)}</div><input id="time" type="range" min="0" max={Math.ceil(plan.minutes)-1} step="1" value={Math.min(Math.ceil(plan.minutes)-1,Math.round((instant-plan.start)/60000))} onChange={e=>setSelection({plan,instant:seekMinute(plan,Number(e.target.value))})} aria-valuetext={fmt(instant)+' UTC'+utcOffset(instant,place.zone)+', '+phaseName}/><div className="ticks">{[0,.25,.5,.75,1].map((x,i)=><span key={i}>{formatTime(x===1?plan.end-60000:plan.start+(plan.end-plan.start)*x,place.zone,lang)}</span>)}</div><div className="legend"><span className="golden-dot"/>{en?'Golden light':'Мягкий свет'}<span className="twilight-dot"/>{en?'Civil twilight':'Гражданские сумерки'}</div></div>
  <div className="day-summary"><p>{plan.state==='polarDay'?(en?'The sun stays above the horizon today.':'Сегодня солнце не заходит.'):plan.state==='polarNight'?(en?'The sun does not rise today. Twilight may still occur.':'Сегодня солнце не восходит. Сумерки при этом возможны.'):(en?'Daylight':'Световой день')+' · '+hours+(en?' h ':' ч ')+minutes+(en?' min':' мин')}</p><span>{en?'Open horizon · estimate':'Открытый горизонт · ориентир'}</span></div>
  <div className="event-row">{important.map(id=>{const event=plan.events.find(e=>e.id===id);return <button key={id} className={'event '+(id.startsWith('golden')?'golden-event':'')} disabled={!event} onClick={()=>event&&setSelection({plan,instant:event.at})} aria-label={event?eventNames[id]+', '+fmt(event.at):eventNames[id]+(en?' does not occur':' — события нет')}><span>{eventNames[id]}</span><strong>{event?fmt(event.at):'—'}</strong><small>{event?utcOffset(event.at,place.zone):(en?'No crossing today':'Нет пересечения')}</small></button>;})}</div>
- {message&&<p className="message" role="status">{messages[message]?.[en?1:0]??messages.date[en?1:0]}</p>}
+ {message&&message!=='clock-invalid'&&<p className="message" role="status">{messages[message]?.[en?1:0]??messages.date[en?1:0]}</p>}
  <div className="plan-actions"><button className="primary-action" onClick={()=>output('json')}>{en?'Download plan':'Скачать план'} <span>↗ JSON</span></button><button onClick={()=>output('ics')}>{en?'Add to calendar':'В календарь'} <span>ICS</span></button><button onClick={save}>{en?'Save on this device':'Сохранить на устройстве'}</button>{saved&&<><button onClick={restore}>{en?'Open saved':'Открыть сохранённый'}</button><button onClick={remove}>{en?'Delete saved':'Удалить сохранённый'}</button></>}</div>
  <details className="manual"><summary>{en?'Enter coordinates instead':'Указать координаты вручную'}</summary><p>{en?'Enter coordinates and an explicit time zone. In city mode, the map provider receives viewport requests for this location.':'Введите координаты и явную часовую зону. В режиме города провайдер карты получает запросы области просмотра для этой точки.'}</p><form onSubmit={e=>{e.preventDefault();applyManual();}}><label>{en?'Latitude':'Широта'}<input inputMode="decimal" value={lat} onChange={e=>setLat(e.target.value)} maxLength={20} required/></label><label>{en?'Longitude':'Долгота'}<input inputMode="decimal" value={lon} onChange={e=>setLon(e.target.value)} maxLength={20} required/></label><label>{en?'IANA time zone':'Часовая зона IANA'}<input value={manualZone} onChange={e=>setManualZone(e.target.value)} maxLength={80} required/></label><button type="submit">{en?'Use location':'Использовать точку'}</button></form></details>
  </section></section>
